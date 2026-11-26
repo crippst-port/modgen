@@ -1193,14 +1193,20 @@ class theme_builder {
             $summaryformat = FORMAT_HTML;
         }
 
-        // Start transaction for atomic operation.
+        // Check if we're already in a transaction. If so, don't start a nested one.
         $wasintransaction = $DB->is_transaction_started();
-        $transaction = $DB->start_delegated_transaction();
+        $transaction = null;
+        if (!$wasintransaction) {
+            $transaction = $DB->start_delegated_transaction();
+        }
 
         try {
             if ($courseformat->get_format() !== course_formats::FLEXSECTIONS) {
                 $section = self::create_core_section($courseid, (int) $parentsectionnum, $name, $summary, $summaryformat);
-                $transaction->allow_commit();
+                // Only commit if we started the transaction.
+                if (!$wasintransaction && $transaction !== null) {
+                    $transaction->allow_commit();
+                }
                 return $section;
             }
 
@@ -1227,15 +1233,19 @@ class theme_builder {
             $formatoptions = ['id' => $section->id, 'parent' => $parentsectionnum] + $options;
             $courseformat->update_section_format_options($formatoptions);
 
-            // Commit transaction - all operations successful.
-            $transaction->allow_commit();
+            // Only commit if we started the transaction.
+            if (!$wasintransaction && $transaction !== null) {
+                $transaction->allow_commit();
+            }
 
             // Note: flexsections already rebuilds cache in create_new_section()->move_section().
             // $rebuildcache parameter kept for interface consistency but not used.
 
             return $section;
         } catch (\Throwable $e) {
-            self::rollback_build($transaction, $e, $wasintransaction);
+            if ($transaction !== null) {
+                self::rollback_build($transaction, $e, $wasintransaction);
+            }
             // Log technical details for administrators only.
             debugging('Section creation failed: ' . $e->getMessage() . "\n" . $e->getTraceAsString(), DEBUG_DEVELOPER);
 

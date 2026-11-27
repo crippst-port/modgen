@@ -454,7 +454,7 @@ final class ai_response_parsing_test extends advanced_testcase {
         ai_service::generate_module('Split this into 5 themes please', 'theme');
 
         $this->assertStringContainsString('Generate EXACTLY 5 themes', $this->sentprompt);
-        $this->assertStringContainsString('REQUIRED THEME COUNT: 5', $this->sentprompt);
+        $this->assertStringContainsString('Count the objects in "themes": there must be exactly 5.', $this->sentprompt);
     }
 
     public function test_without_a_theme_count_a_range_is_asked_for(): void {
@@ -463,37 +463,94 @@ final class ai_response_parsing_test extends advanced_testcase {
         ai_service::generate_module('A module on rivers', 'theme');
 
         $this->assertStringContainsString('Generate 4-7 themes', $this->sentprompt);
-        $this->assertStringNotContainsString('REQUIRED THEME COUNT', $this->sentprompt);
+        $this->assertStringNotContainsString('EXACTLY', $this->sentprompt);
+    }
+
+    public function test_themes_and_weeks_in_each_are_demanded(): void {
+        $this->ai_says(json_encode($this->themed()));
+
+        ai_service::generate_module('Three themes with 2 weeks in each', 'connected_theme');
+
+        $this->assertStringContainsString(
+            'Generate EXACTLY 3 themes. Each theme holds EXACTLY 2 weeks (6 weeks in all).',
+            $this->sentprompt
+        );
+        $this->assertStringContainsString('every theme must have exactly 2.', $this->sentprompt);
+    }
+
+    public function test_a_requested_week_count_is_demanded(): void {
+        $this->ai_says(json_encode($this->weekly()));
+
+        ai_service::generate_module('Twelve weeks on rivers', 'connected_weekly');
+
+        $this->assertStringContainsString('The module has EXACTLY 12 weeks', $this->sentprompt);
+        $this->assertStringContainsString('Count the objects in "sections": there must be exactly 12.', $this->sentprompt);
+    }
+
+    public function test_a_weekly_module_ignores_a_theme_count(): void {
+        $this->ai_says(json_encode($this->weekly()));
+
+        ai_service::generate_module('5 themes', 'connected_weekly');
+
+        $this->assertStringNotContainsString('EXACTLY', $this->sentprompt);
+    }
+
+    public function test_counts_given_by_the_caller_are_used_rather_than_read_from_the_prompt(): void {
+        $this->ai_says(json_encode($this->weekly()));
+
+        ai_service::generate_module('12 weeks', 'connected_weekly', null, new \aiplacement_modgen\local\requested_counts(2));
+
+        $this->assertStringContainsString('The module has EXACTLY 2 weeks', $this->sentprompt);
+    }
+
+    public function test_a_reply_with_fewer_weeks_than_asked_for_carries_a_warning(): void {
+        $this->ai_says(json_encode($this->weekly()));
+
+        $result = ai_service::generate_module('5 weeks on rivers', 'connected_weekly');
+
+        $this->assertCount(2, $result['sections'], 'The reply is still returned.');
+        $this->assertSame(
+            get_string('aicountdiffers', 'aiplacement_modgen', (object) ['asked' => '5 weeks', 'got' => '2 weeks']),
+            $result['count_warning']
+        );
+        $this->assertArrayNotHasKey('error', $result);
+    }
+
+    public function test_a_reply_with_the_weeks_asked_for_has_no_warning(): void {
+        $this->ai_says(json_encode($this->weekly()));
+
+        $this->assertArrayNotHasKey('count_warning', ai_service::generate_module('2 weeks on rivers', 'connected_weekly'));
+        $this->assertArrayNotHasKey('count_warning', ai_service::generate_module('Rivers', 'connected_weekly'));
     }
 
     /**
-     * Theme counts read from the prompt, and the ones ignored.
+     * The prompt for each structure, for checking what it says.
      *
      * @return array
      */
-    public static function theme_count_provider(): array {
-        return [
-            'plain' => ['Make 5 themes', 'theme', 5],
-            'singular' => ['Use 3 theme groups', 'theme', 3],
-            'themed sections' => ['12 themed sections', 'theme', 12],
-            'upper limit' => ['20 themes', 'theme', 20],
-            'too few' => ['1 theme', 'theme', null],
-            'too many' => ['21 themes', 'theme', null],
-            'no number' => ['Some themes', 'theme', null],
-            'weekly ignores it' => ['5 themes', 'weekly', null],
-        ];
+    public static function structure_provider(): array {
+        return ['weekly' => ['connected_weekly'], 'themed' => ['connected_theme']];
     }
 
     /**
-     * Reading the requested number of themes from the prompt.
+     * Instructions that contradicted the format, or referred to things that are not there, are gone.
      *
-     * @dataProvider theme_count_provider
-     * @param string $prompt Prompt.
-     * @param string $structure Structure.
-     * @param int|null $expected Expected count.
+     * @dataProvider structure_provider
+     * @param string $structure Module type.
      */
-    public function test_requested_theme_count(string $prompt, string $structure, ?int $expected): void {
-        $this->assertSame($expected, $this->call('extract_requested_theme_count', $prompt, $structure));
+    public function test_the_prompt_does_not_contradict_itself(string $structure): void {
+        $this->ai_says(json_encode($structure === 'connected_theme' ? $this->themed() : $this->weekly()));
+
+        ai_service::generate_module('Rivers', $structure);
+
+        foreach (['curriculum file', 'TEMPLATE METADATA', 'BASE STRUCTURE shown above', 'only sections with titles'] as $gone) {
+            $this->assertStringNotContainsString($gone, $this->sentprompt);
+        }
+        $this->assertStringContainsString('Use only the keys shown under FORMAT.', $this->sentprompt);
+        $this->assertStringContainsString('even if you have been told elsewhere to reply in plain text', $this->sentprompt);
+        // The format is real JSON: the model is shown exactly what to return.
+        preg_match('/FORMAT\n(\{.*\})\n\(One/s', $this->sentprompt, $m);
+        $this->assertIsArray(json_decode($m[1] ?? '', true));
     }
 
     public function test_week_dates_follow_the_course_start(): void {
@@ -502,7 +559,7 @@ final class ai_response_parsing_test extends advanced_testcase {
 
         ai_service::generate_module('Rivers', 'theme', $course->id);
 
-        $this->assertStringContainsString('Include week dates in titles: "Sep 28 - 4"', $this->sentprompt);
+        $this->assertStringContainsString('Include week dates in titles: "Sep 28 - Oct 4"', $this->sentprompt);
         $this->assertSame('Oct 12 - 18', $this->call('get_week_date_range', 3, $course->id));
     }
 

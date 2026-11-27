@@ -82,41 +82,6 @@ $string['subsectioncreated'] = 'Subsection created: {$a}';
 $string['moduletype'] = 'Module format';
 $string['moduletype_connected_weekly'] = 'Connected Weekly';
 $string['moduletype_connected_theme'] = 'Connected Themed';
-$string['moduletypeinstruction_connected_weekly'] = 'Structure the module as sequential weekly teaching sections. Each week has THREE subsections: "Pre-session", "Session", and "Post-session".
-
-For WEEKS: Provide a generic, overarching weekly title and summary that introduces the week\'s overall learning outcomes and flow.
-
-For ACTIVITIES: Place activities in the appropriate session subsection:
-- "Pre-session" activities: Preparatory work, background reading, prerequisite materials students should engage with BEFORE the main session (e.g., "Review the X article", "Complete the Y preparation task")
-- "Session" activities: Main learning activities conducted DURING the session time (e.g., "Take the quiz on X", "Participate in the X forum discussion", "Complete the X practical exercise")
-- "Post-session" activities: Consolidation and reflection work AFTER the session (e.g., "Reflect on learning via the X assignment", "Review key concepts in the X book", "Complete the post-session quiz")
-
-Structure each week object with:
-- title: Week name/number
-- summary: Generic overview of the week\'s learning flow and outcomes
-- sessions object containing subsections for each pre/session/post component
-- activities organised within the appropriate session subsection
-
-Important: Each week MUST include at least one activity distributed across the three session types (pre, session, post) as appropriate for the learning design. Ensure activities are logically sequenced and pedagogically sound.';
-$string['moduletypeinstruction_connected_theme'] = 'Structure the module as themed sections (themes), each containing multiple weeks of teaching. Each week has THREE subsections: "Pre-session", "Session", and "Post-session".
-
-For THEMES: Provide a title and (if enabled) a brief introduction explaining the theme content.
-
-For WEEKS: Provide a generic, overarching weekly title and summary that introduces the week\'s overall learning outcomes and flow.
-
-For ACTIVITIES: Place activities in the appropriate session subsection:
-- "Pre-session" activities: Preparatory work, background reading, prerequisite materials students should engage with BEFORE the main session (e.g., "Review the X article", "Complete the Y preparation task")
-- "Session" activities: Main learning activities conducted DURING the session time (e.g., "Take the quiz on X", "Participate in the X forum discussion", "Complete the X practical exercise")
-- "Post-session" activities: Consolidation and reflection work AFTER the session (e.g., "Reflect on learning via the X assignment", "Review key concepts in the X book", "Complete the post-session quiz")
-
-Structure each week object with:
-- title: Week name/number
-- summary: Generic overview of the week\'s learning flow and outcomes
-- weeks array containing subsections for each pre/session/post component
-- activities organised within the appropriate session subsection
-
-Important: Each week MUST include at least one activity distributed across the three session types (pre, session, post) as appropriate for the learning design. Ensure activities are logically sequenced and pedagogically sound.';
-
 $string['themefallback'] = 'Theme overview';
 $string['weekfallback'] = 'Weekly focus';
 $string['presession'] = 'Pre-session';
@@ -578,6 +543,12 @@ $string['cleanupoldjobs'] = 'Clean up old job records';
 $string['parentsectiongone'] = 'The section these were to be added inside no longer exists, so they have been created at the top level instead.';
 
 // AI service errors.
+$string['aicountdiffers'] = 'You asked for {$a->asked}; the AI returned {$a->got}. Check the preview before building, or generate again.';
+$string['aicounttheme'] = '{$a} theme';
+$string['aicountthemes'] = '{$a} themes';
+$string['aicountuneven'] = 'Not every theme has the {$a} weeks you asked for. Check the preview before building, or generate again.';
+$string['aicountweek'] = '{$a} week';
+$string['aicountweeks'] = '{$a} weeks';
 $string['aierror'] = 'AI error: {$a}';
 $string['aierror_empty'] = 'The AI service returned an empty response. The service may be unavailable or not configured.';
 $string['aierror_actionunavailable'] = 'Text generation is not available. An administrator needs to enable an AI provider that offers it, and allow it for the Module Assistant placement.';

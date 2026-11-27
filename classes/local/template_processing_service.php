@@ -193,10 +193,18 @@ class template_processing_service {
         $aiinstructions = $this->build_ai_instructions($csvstructure);
         $compositeprompt = $compositeprompt . $aiinstructions;
 
+        // A CSV fixes how many themes and weeks there are; without one, the user may have said. Read from
+        // what the user typed only: the CSV text appended above has numbers in it that are not counts.
+        $counts = $csvstructure !== null ? requested_counts::from_structure($csvstructure) : null;
+        if ($counts === null || !$counts->any()) {
+            $counts = requested_counts::from_prompt((string) ($pdata->prompt ?? ''));
+        }
+
         $result = ai_service::generate_module(
             $compositeprompt,
             $moduletype,
-            $courseid
+            $courseid,
+            $counts
         );
 
         // Return structure with the detected/used module type.
@@ -229,19 +237,21 @@ class template_processing_service {
             }
         }
 
+        // A weekly file has its weeks as sections, not inside themes.
+        $sectioncount = $themecount === 0 && is_array($csvstructure['sections'] ?? null) ? count($csvstructure['sections']) : 0;
+
         $instructions = "\n\n*** BASE STRUCTURE FROM CSV ***\n";
         $instructions .= json_encode($csvstructure, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         $instructions .= "\n\n*** CRITICAL STRUCTURAL REQUIREMENTS ***\n";
         $instructions .= "You MUST preserve the exact structure from the CSV:\n";
-        $instructions .= "- Create EXACTLY " . $themecount . " themes with " . $weekcount . " weeks total\n";
-        $instructions .= "- Do NOT add extra themes, weeks, or sessions\n";
-        $instructions .= "- Do NOT remove any themes, weeks, or sessions\n";
-        $instructions .= "- Do NOT merge or split sections\n";
-        $instructions .= "- Maintain the EXACT organizational hierarchy\n";
-        $instructions .= "- Keep the SAME session structure within each theme/week\n";
-        $instructions .= "- Your output MUST have EXACTLY " . $themecount . " themes (this is non-negotiable)\n";
-        $instructions .= "- Return ONLY the exact structure shown above - no modifications to theme/week count\n\n";
-        $instructions .= "- The number of sections in your output MUST match the CSV exactly\n\n";
+        if ($themecount > 0) {
+            $instructions .= "- Create EXACTLY " . $themecount . " themes with " . $weekcount . " weeks total, each week in " .
+                "the theme the CSV puts it in\n";
+        } else {
+            $instructions .= "- Create EXACTLY " . $sectioncount . " weeks, one section for each week in the CSV, in order\n";
+        }
+        $instructions .= "- Do NOT add, remove, merge or split themes or weeks\n";
+        $instructions .= "- Every week keeps its three sessions\n\n";
 
         $instructions .= "*** NO TITLE CHANGES ***\n";
         $instructions .= "- Do NOT modify section titles from the CSV\n";

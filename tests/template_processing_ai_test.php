@@ -111,12 +111,12 @@ final class template_processing_ai_test extends \advanced_testcase {
         $this->assertSame('From the AI', $result['themes'][0]['title']);
     }
 
-    public function test_a_weekly_file_counts_no_themes(): void {
+    public function test_a_weekly_file_counts_its_weeks(): void {
         $itemid = $this->draft_file('plan.csv', "Week 1,Rivers\nWeek 2,Deltas\n")['itemid'];
 
         $this->generate(['supportingfiles' => $itemid, 'prompt' => 'Add readings']);
 
-        $this->assertStringContainsString('Create EXACTLY 0 themes with 0 weeks total', $this->prompts[0]);
+        $this->assertStringContainsString('Create EXACTLY 2 weeks, one section for each week in the CSV', $this->prompts[0]);
         $this->assertStringContainsString('"title": "Rivers"', $this->prompts[0]);
     }
 
@@ -126,6 +126,33 @@ final class template_processing_ai_test extends \advanced_testcase {
         $result = $this->generate(['supportingfiles' => $itemid, 'prompt' => 'Add readings', 'moduletype' => 'connected_theme']);
 
         $this->assertSame('connected_theme', $result['_detected_moduletype']);
+    }
+
+    public function test_a_file_decides_the_counts_rather_than_numbers_in_the_request(): void {
+        $itemid = $this->draft_file('plan.csv', self::THEME_CSV)['itemid'];
+
+        $result = $this->generate(['supportingfiles' => $itemid, 'prompt' => 'Spread it over 12 weeks']);
+
+        $this->assertStringContainsString('Generate EXACTLY 2 themes. Share EXACTLY 3 weeks in all', $this->prompts[0]);
+        $this->assertStringNotContainsString('12 weeks in all', $this->prompts[0]);
+        $this->assertSame(
+            get_string('aicountdiffers', 'aiplacement_modgen', (object) ['asked' => '2 themes', 'got' => '1 theme']),
+            $result['count_warning'],
+            'The stand-in AI returns one theme.'
+        );
+    }
+
+    public function test_without_a_file_the_counts_come_from_what_the_user_typed(): void {
+        $result = $this->generate(
+            ['prompt' => 'Three themes with 1 week in each', 'moduletype' => 'connected_theme'],
+            "Three themes with 1 week in each\n\nSome text with 9 weeks in it that is not the user's"
+        );
+
+        $this->assertStringContainsString(
+            'Generate EXACTLY 3 themes. Each theme holds EXACTLY 1 week (3 weeks in all)',
+            $this->prompts[0]
+        );
+        $this->assertStringContainsString('3 themes', $result['count_warning']);
     }
 
     public function test_a_prompt_without_a_file_sends_no_base_structure(): void {

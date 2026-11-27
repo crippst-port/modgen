@@ -499,21 +499,9 @@ if ($pdata = $promptform->get_data()) {
     // Check if user wants the learningactivity "section summary" placeholders.
     $createsummaryactivities = !empty($pdata->createsummaryactivities);
 
-    $typeinstruction = get_string('moduletypeinstruction_' . $moduletype, 'aiplacement_modgen');
-
-    // Build composite prompt - combine user prompt with type instruction.
-    if (!empty($prompt)) {
-        $compositeprompt = trim($prompt . "\n\n" . $typeinstruction);
-    } else {
-        $compositeprompt = trim($typeinstruction);
-    }
-
-    // Theme sections are containers only: tell the AI to leave theme summaries empty.
-    if ($moduletype === 'connected_theme') {
-        $compositeprompt .= "\n\nIMPORTANT: Do NOT generate summaries for themes. Leave the 'summary' field EMPTY " .
-            "for each theme object (empty string, not null). Only provide theme titles and the weeks array. " .
-            "This keeps the theme sections as containers without descriptive text.";
-    }
+    // The user's request on its own: ai_service::build_prompt() describes the structure, its sessions and its
+    // rules (empty theme summaries included) for both module types, in one set of instructions.
+    $compositeprompt = $prompt;
 
     // Generate module using template processing service.
     $templateprocessor = new \aiplacement_modgen\local\template_processing_service();
@@ -607,6 +595,10 @@ if ($pdata = $promptform->get_data()) {
         exit;
     }
 
+    // Not part of the structure: shown above the preview, and kept out of what is built.
+    $countwarning = $json['count_warning'] ?? null;
+    unset($json['count_warning']);
+
     $jsonstr = json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     // For fresh generation (start from scratch), skip re-encoding module data for summary
     // Just use a simple generated fallback summary instead.
@@ -646,7 +638,11 @@ if ($pdata = $promptform->get_data()) {
         'createsummaryactivities' => $createsummaryactivities ? 1 : 0,
         'embedded' => $embedded ? 1 : 0,
         'usedaioptions' => !empty($prompt) ? 1 : 0,
-        'previewhtml' => $OUTPUT->render_from_template('aiplacement_modgen/prompt_preview', $previewdata),
+        'previewhtml' => ($countwarning === null ? '' : $OUTPUT->notification(
+            s($countwarning),
+            \core\output\notification::NOTIFY_WARNING,
+            false
+        )) . $OUTPUT->render_from_template('aiplacement_modgen/prompt_preview', $previewdata),
     ], 'post', '', ['class' => 'aiplacement-modgen-approve']);
 
     ob_start();

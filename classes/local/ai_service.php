@@ -29,33 +29,6 @@ namespace aiplacement_modgen\local;
  */
 class ai_service {
     /**
-     * Extract requested theme count from user prompt if specified.
-     * Looks for patterns like "X themes", "X themed sections", "divide into X themes", etc.
-     *
-     * @param string $prompt User's input prompt
-     * @param string $structure The structure type (theme or weekly)
-     * @return int|null The requested theme count, or null if not specified
-     */
-    private static function extract_requested_theme_count($prompt, $structure) {
-        // Only applicable for theme-based structures.
-        if ($structure !== 'theme') {
-            return null;
-        }
-
-        // Look for phrasing such as: 5 themes, 5-themed, divide into 5 themes, create 5 themes,
-        // 5 themed sections, using 5 themes, total of 5 themes.
-        if (preg_match('/(\d+)\s*(?:themes?|themed\s+sections?|theme\s+groups?)/i', $prompt, $matches)) {
-            $count = intval($matches[1]);
-            // Reasonable range: between 2 and 20 themes.
-            if ($count >= 2 && $count <= 20) {
-                return $count;
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * Validate module structure to catch malformed AI responses.
      *
      * Checks for common issues like empty or malformed theme/section structures.
@@ -437,9 +410,10 @@ class ai_service {
         $weekstartdate = $startdate + (($weeknumber - 1) * 7 * 24 * 60 * 60);
         $weekenddate = $weekstartdate + (6 * 24 * 60 * 60); // 6 days later = Sunday
 
-        // Format as "Mon Date - Mon Date" (e.g., "Jan 6 - 12").
+        // Format as "Jan 6 - 12", or "Jan 27 - Feb 2" for a week that runs into the next month.
         $startformatted = userdate($weekstartdate, '%b %d', 99999);
-        $endformatted = userdate($weekenddate, '%d', 99999);
+        $samemonth = userdate($weekstartdate, '%m', 99999, false) === userdate($weekenddate, '%m', 99999, false);
+        $endformatted = userdate($weekenddate, $samemonth ? '%d' : '%b %d', 99999);
 
         return "{$startformatted} - {$endformatted}";
     }
@@ -501,17 +475,262 @@ class ai_service {
     }
 
     /**
+     * The prompt sent to the AI: what to build, how much of it, the rules, the format, and a last check.
+     *
+     * One set of instructions with nothing in it contradicting anything else: mixed signals (a format
+     * asking for one thing, a rule forbidding it) make a model follow neither reliably. The size is said
+     * twice, once near the top and again at the very end, where it carries most weight.
+     *
+     * @param string $request What the user asked for, plus any CSV structure to keep
+     * @param string $structure 'theme' or 'weekly'
+     * @param requested_counts $counts How many weeks and themes were asked for
+     * @param int|null $courseid Course, for the week dates
+     * @return string
+     */
+    private static function build_prompt(string $request, string $structure, requested_counts $counts, $courseid): string {
+        $guidance = get_config('aiplacement_modgen', 'baseprompt');
+        if (empty($guidance)) {
+            $guidance = "You are an expert Moodle learning content designer at a UK higher education institution " .
+                "designing a Moodle module.";
+        }
+        $istheme = $structure === 'theme';
+
+        $parts = [];
+        $parts[] = trim($guidance) . "\n\n";
+        $parts[] = "Your reply is read by a program, not a person: reply with ONE JSON object in the format under FORMAT, " .
+            "and nothing else - no commentary, no markdown, no code fences. This applies even if you have been told " .
+            "elsewhere to reply in plain text.\n\n";
+
+        $parts[] = ($istheme ? "THEME GENERATION" : "WEEKLY GENERATION") . "\n";
+        $parts[] = $istheme
+            ? "Design a module made of themes. Each theme holds several teaching weeks; a theme is only a container.\n"
+            : "Design a module made of sequential teaching weeks, one section per week.\n";
+        $parts[] = "Every week has three sessions: \"presession\" (preparation before the live session), \"session\" " .
+            "(the live session itself) and \"postsession\" (consolidation and reflection afterwards).\n";
+        $parts[] = self::size_instruction($istheme, $counts) . "\n\n";
+
+        $parts[] = "User request: " . trim($request) . "\n\n";
+
+        $parts[] = self::rules($istheme, $courseid);
+
+        $parts[] = "FORMAT\n";
+        $parts[] = json_encode(self::format_example($istheme), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+        $parts[] = $istheme
+            ? "(One theme and one week are shown; give every theme and every week in the same shape.)\n\n"
+            : "(One week is shown; give every week in the same shape.)\n\n";
+
+        $parts[] = "BEFORE YOU REPLY\n";
+        $parts[] = self::size_check($istheme, $counts) . "\n";
+        $parts[] = "- Reply with the JSON object only.\n";
+
+        return implode('', $parts);
+    }
+
+    /**
+     * The rules every theme, week and session follows.
+     *
+     * @param bool $istheme Themed module
+     * @param int|null $courseid Course, for the week dates
+     * @return string
+     */
+    private static function rules(bool $istheme, $courseid): string {
+        $rules = [];
+        $rules[] = "RULES\n";
+        $rules[] = "- Use UK English spelling and conventions throughout (e.g. 'organise', 'colour', 'centre').\n";
+        $rules[] = "- Titles are descriptive, never generic ('Data Analysis Fundamentals', not '" .
+            ($istheme ? "Theme 1" : "Week 2") . "').\n";
+        $rules[] = $istheme
+            ? "- Each week title is its date range and its topic: 'Oct 18 - 24: Introduction to Cloud Computing'.\n"
+            : "- Each section title is the week number, its date range and its topic: " .
+                "'Week 1 (Oct 18 - 24): Introduction to Cloud Computing'.\n";
+        if ($istheme) {
+            $rules[] = "- Leave every theme's \"summary\" as an empty string \"\".\n";
+        }
+        $rules[] = "- Each week's \"summary\" is 2-3 plain sentences on what students will learn that week.\n";
+        $rules[] = "- Each week's own learningactivity_metadata introduces the week: a welcoming name ('Welcome to this " .
+            "week'), activityicon 'fa-graduation-cap' or similar, and instructions of 5-8 sentences giving context.\n";
+        $rules[] = "- Each session has a \"description\" of 2-3 plain sentences, and learningactivity_metadata with a " .
+            "descriptive name ('Pre-session Reading', 'Live Discussion') and instructions of 5-8 sentences.\n";
+        $rules[] = "- activityicon is one of: '" . implode("', '", learningactivity_validator::get_valid_icons()) . "'.\n";
+        $rules[] = "- learningmode is one of: 'Synchronous', 'Asynchronous', 'Not specified'.\n";
+        $rules[] = "- learningtypes is a comma-separated list using only: Acquisition, Collaboration, Discussion, " .
+            "Investigation, Practice, Production. 'Reflection' is not one: use Production or Practice.\n";
+        $rules[] = "- duration is a number of minutes, written as a string of digits; groupactivity is true or false.\n";
+        $rules[] = "- learningoutcomes_weekly is 2-3 learning outcomes separated by \\n.\n";
+        $rules[] = "- Every value is plain text, or true/false: never JSON inside a string. Use only the keys shown " .
+            "under FORMAT.\n";
+        if (!empty($courseid)) {
+            $rules[] = "- Include week dates in titles: \"" . self::get_week_date_range(1, $courseid) .
+                "\" for the first week, not just \"Week 1\".\n";
+        }
+        $rules[] = "\n";
+        return implode('', $rules);
+    }
+
+    /**
+     * How big the module is, as an instruction.
+     *
+     * @param bool $istheme Themed module
+     * @param requested_counts $counts What was asked for
+     * @return string
+     */
+    private static function size_instruction(bool $istheme, requested_counts $counts): string {
+        if (!$istheme) {
+            if ($counts->weeks === null) {
+                return "The request does not say how many weeks: choose a number that covers its content.";
+            }
+            return "The module has EXACTLY " . self::weeks($counts->weeks) . ": the \"sections\" array holds exactly " .
+                "{$counts->weeks} " . ($counts->weeks === 1 ? "object" : "objects") . ", Week 1 to Week {$counts->weeks}. " .
+                "Do not stop early, skip weeks or merge them.";
+        }
+
+        if ($counts->themes === null) {
+            $text = "Generate 4-7 themes, as many as the content needs.";
+        } else {
+            $text = "Generate EXACTLY {$counts->themes} themes.";
+        }
+        if ($counts->weekspertheme !== null) {
+            $text .= " Each theme holds EXACTLY " . self::weeks($counts->weekspertheme);
+            $text .= $counts->themes !== null ? " (" . self::weeks($counts->weeks) . " in all)." : ".";
+        } else if ($counts->weeks !== null) {
+            $text .= " Share EXACTLY " . self::weeks($counts->weeks) . " in all between the themes.";
+        }
+        return $text . " Do not stop early, skip or merge themes or weeks.";
+    }
+
+    /**
+     * "1 week" or "N weeks", for the prompt.
+     *
+     * @param int $count Weeks
+     * @return string
+     */
+    private static function weeks(int $count): string {
+        return $count === 1 ? '1 week' : "{$count} weeks";
+    }
+
+    /**
+     * The size again, as a check to make before replying.
+     *
+     * @param bool $istheme Themed module
+     * @param requested_counts $counts What was asked for
+     * @return string
+     */
+    private static function size_check(bool $istheme, requested_counts $counts): string {
+        if (!$istheme) {
+            return $counts->weeks === null
+                ? "- Every topic in the request has a week, and every week is complete."
+                : "- Count the objects in \"sections\": there must be exactly {$counts->weeks}.";
+        }
+        $checks = [];
+        if ($counts->themes !== null) {
+            $checks[] = "- Count the objects in \"themes\": there must be exactly {$counts->themes}.";
+        }
+        if ($counts->weekspertheme !== null) {
+            $checks[] = "- Count each theme's \"weeks\": every theme must have exactly {$counts->weekspertheme}.";
+        } else if ($counts->weeks !== null) {
+            $checks[] = "- Count all the weeks across the themes: there must be exactly {$counts->weeks}.";
+        }
+        return $checks
+            ? implode("\n", $checks)
+            : "- Every topic in the request is covered, and every theme and week is complete.";
+    }
+
+    /**
+     * One complete example of the reply, the shape every theme and week must follow.
+     *
+     * @param bool $istheme Themed module
+     * @return array
+     */
+    private static function format_example(bool $istheme): array {
+        $session = fn(string $name, string $icon, string $duration, string $mode, string $types, string $outcomes) => [
+            'description' => '2-3 sentences describing this session for students',
+            'learningactivity_metadata' => [
+                'name' => $name,
+                'activityicon' => $icon,
+                'instructions' => 'Detailed activity instructions (5-8 sentences)',
+                'duration' => $duration,
+                'learningmode' => $mode,
+                'groupactivity' => false,
+                'learningtypes' => $types,
+                'learningoutcomes_weekly' => $outcomes,
+            ],
+        ];
+        $week = [
+            'title' => $istheme
+                ? 'Oct 18 - 24: Introduction to Cloud Computing'
+                : 'Week 1 (Oct 18 - 24): Introduction to Cloud Computing',
+            'summary' => "2-3 sentences on the week's learning outcomes",
+            'learningactivity_metadata' => [
+                'name' => 'Welcome to this week',
+                'activityicon' => 'fa-graduation-cap',
+                'instructions' => 'Week introduction giving context and guidance (5-8 sentences)',
+            ],
+            'sessions' => [
+                'presession' => $session(
+                    'Pre-session Reading',
+                    'fa-book-open',
+                    '30',
+                    'Asynchronous',
+                    'Acquisition,Investigation',
+                    "Identify key concepts\nAnalyse the reading\nSummarise the main ideas"
+                ),
+                'session' => $session(
+                    'Live Discussion',
+                    'fa-chalkboard-user',
+                    '60',
+                    'Synchronous',
+                    'Discussion,Practice',
+                    "Apply the concepts in discussion\nDemonstrate understanding"
+                ),
+                'postsession' => $session(
+                    'Post-session Reflection',
+                    'fa-pen-to-square',
+                    '45',
+                    'Asynchronous',
+                    'Production,Practice',
+                    "Reflect on the week's learning\nEvaluate your understanding"
+                ),
+            ],
+        ];
+        if (!$istheme) {
+            return ['sections' => [$week]];
+        }
+        return ['themes' => [['title' => 'Cloud Foundations', 'summary' => '', 'weeks' => [$week]]]];
+    }
+
+    /**
+     * The reply, with a 'count_warning' when it does not have the weeks or themes asked for.
+     *
+     * A short reply is still shown: the user can see what came back and decide to build it or generate
+     * again, but must be told it is not what they asked for.
+     *
+     * @param array $structure Decoded, validated reply
+     * @param string $structuretype 'theme' or 'weekly'
+     * @param requested_counts $counts What was asked for
+     * @return array
+     */
+    private static function with_count_warning(array $structure, string $structuretype, requested_counts $counts): array {
+        $warning = $counts->shortfall($structure, $structuretype);
+        if ($warning !== null) {
+            $structure['count_warning'] = $warning;
+        }
+        return $structure;
+    }
+
+    /**
      * Generate module structure and content using AI.
      *
      * @param string $prompt User's input requirements
      * @param string $structure Module structure type (weekly/theme)
      * @param int $courseid Optional course ID for week date calculations
-     * @return array Module structure JSON
+     * @param requested_counts|null $counts How many weeks and themes were asked for: read from $prompt when not given
+     * @return array Module structure JSON, with 'count_warning' when the reply has a different number
      */
     public static function generate_module(
         $prompt,
         $structure = 'weekly',
-        $courseid = null
+        $courseid = null,
+        ?requested_counts $counts = null
     ) {
         global $USER, $COURSE;
 
@@ -569,343 +788,10 @@ class ai_service {
                 ];
             }
 
-            // Compose instruction-rich prompt with strict JSON schema requirements.
-            // Normalize format types: connected_weekly -> weekly, connected_theme -> theme.
-            $normalizedstructure = $structure;
-            if ($structure === 'connected_weekly') {
-                $normalizedstructure = 'weekly';
-            } else if ($structure === 'connected_theme') {
-                $normalizedstructure = 'theme';
-            }
-            $structure = ($normalizedstructure === 'theme') ? 'theme' : 'weekly';
-
-            // Get the configurable pedagogical guidance from admin settings.
-            $pedagogicalguidance = get_config('aiplacement_modgen', 'baseprompt');
-            if (empty($pedagogicalguidance)) {
-                // Fallback to default if not configured.
-                $pedagogicalguidance = "You are an expert Moodle learning content designer at a UK higher " .
-                    "education institution designing a Moodle module.";
-            }
-
-            // Add UK English requirement.
-            $pedagogicalguidance .= "\n\nIMPORTANT: Use UK English spelling and conventions throughout all " .
-                "generated content (e.g., 'organise' not 'organize', 'colour' not 'color', 'centre' not 'center').";
-
-            // Build simplified role instruction.
-            $sourcelabel = 'the curriculum file';
-
-            $roleinstruction = $pedagogicalguidance . "\n\n" .
-                "CRITICAL - MUST FOLLOW:\n" .
-                "1. COMPLETE output: Generate all topics/sections. Do NOT stop early or truncate.\n" .
-                "2. Include ALL content from " . $sourcelabel . " - nothing can be omitted.\n" .
-                "3. Return ONLY valid JSON - no commentary or code blocks.\n" .
-                "4. TEMPLATE METADATA section describes the 'template' JSON field ONLY - do NOT add this to " .
-                "theme/week summaries.\n" .
-                "5. NEVER include JSON strings inside field values. All fields must contain plain text or " .
-                "arrays, NOT JSON-encoded strings.\n\n";
-
-            // Add structure-specific guidance - simplified.
-            if ($structure === 'theme') {
-                $requestedthemecount = self::extract_requested_theme_count($prompt, $structure);
-
-                if (!empty($requestedthemecount)) {
-                    $roleinstruction .= "THEME GENERATION:\n" .
-                        "Generate EXACTLY {$requestedthemecount} themes (non-negotiable).\n" .
-                        "Theme titles must be descriptive (e.g., 'Data Analysis Fundamentals'), never generic " .
-                        "('Theme 1').\n" .
-                        "Week titles must include BOTH date range AND descriptive topic (e.g., 'Oct 18 - 24: " .
-                        "Introduction to Cloud Computing').\n" .
-                        "Each week structure MUST match the BASE STRUCTURE shown above - do NOT add or remove " .
-                        "weeks from any theme.\n\n";
-                } else {
-                    $roleinstruction .= "THEME GENERATION:\n" .
-                        "Generate 4-7 themes based on content.\n" .
-                        "Theme titles must be descriptive, never generic.\n" .
-                        "Week titles must include BOTH date range AND descriptive topic (e.g., 'Oct 18 - 24: " .
-                        "Introduction to Cloud Computing').\n\n";
-                }
-            } else {
-                $roleinstruction .= "WEEKLY GENERATION:\n" .
-                    "Create one section per major topic. Section titles must be descriptive (e.g., 'Week 1: " .
-                    "Cloud Computing Basics').\n\n";
-            }
-
-            // Explicit JSON format instruction with detailed structure.
-            if ($structure === 'theme') {
-                $formatinstruction = "*** REQUIRED JSON RETURN FORMAT ***\n" .
-                    "Your response MUST be ONLY a valid JSON object with this exact structure:\n" .
-                    "{\n" .
-                    "  \"themes\": [\n" .
-                    "    {\n" .
-                    "      \"title\": \"Theme Title (descriptive, not generic)\",\n" .
-                    "      \"summary\": \"2-3 sentences introducing the theme topic to students\",\n" .
-                    "      \"weeks\": [\n" .
-                    "        {\n" .
-                    "          \"title\": \"Oct 18 - 24: Introduction to Cloud Computing\",\n" .
-                    "          \"summary\": \"Brief overview of the week's learning outcomes\",\n" .
-                    "          \"learningactivity_metadata\": {\n" .
-                    "            \"name\": \"Welcome to this week\",\n" .
-                    "            \"activityicon\": \"fa-graduation-cap\",\n" .
-                    "            \"instructions\": \"Week-level introduction providing context and guidance (5-8 " .
-                    "sentences)\"\n" .
-
-                    "          },\n" .
-                    "          \"sessions\": {\n" .
-                    "            \"presession\": {\n" .
-                    "              \"description\": \"2-3 sentences describing this session phase for students\",\n" .
-                    "              \"learningactivity_metadata\": {\n" .
-                    "                \"name\": \"Pre-session Reading\",\n" .
-                    "                \"activityicon\": \"fa-book-open\",\n" .
-                    "                \"instructions\": \"Detailed activity instructions (5-8 sentences)\",\n" .
-                    "                \"duration\": \"30\",\n" .
-                    "                \"learningmode\": \"Asynchronous\",\n" .
-                    "                \"groupactivity\": false,\n" .
-                    "                \"learningtypes\": \"Acquisition,Investigation\",\n" .
-                    "                \"learningoutcomes_weekly\": \"Identify key concepts\\nAnalyze reading " .
-                    "material\\nSynthesize information\"\n" .
-
-                    "              }\n" .
-                    "            },\n" .
-                    "            \"session\": {\n" .
-                    "              \"description\": \"2-3 sentences describing this session phase for students\",\n" .
-                    "              \"learningactivity_metadata\": {\n" .
-                    "                \"name\": \"Live Session Activity\",\n" .
-                    "                \"activityicon\": \"fa-chalkboard-user\",\n" .
-                    "                \"instructions\": \"Detailed activity instructions (5-8 sentences)\",\n" .
-                    "                \"duration\": \"60\",\n" .
-                    "                \"learningmode\": \"Synchronous\",\n" .
-                    "                \"groupactivity\": false,\n" .
-                    "                \"learningtypes\": \"Discussion,Practice\",\n" .
-                    "                \"learningoutcomes_weekly\": \"Apply concepts through " .
-                    "discussion\\nDemonstrate understanding\\nCollaborate with peers\"\n" .
-
-                    "              }\n" .
-                    "            },\n" .
-                    "            \"postsession\": {\n" .
-                    "              \"description\": \"2-3 sentences describing this session phase for students\",\n" .
-                    "              \"learningactivity_metadata\": {\n" .
-                    "                \"name\": \"Post-session Reflection\",\n" .
-                    "                \"activityicon\": \"fa-pen-to-square\",\n" .
-                    "                \"instructions\": \"Detailed activity instructions (5-8 sentences)\",\n" .
-                    "                \"duration\": \"45\",\n" .
-                    "                \"learningmode\": \"Asynchronous\",\n" .
-                    "                \"groupactivity\": false,\n" .
-                    "                \"learningtypes\": \"Production,Practice\",\n" .
-                    "                \"learningoutcomes_weekly\": \"Reflect on learning\\nEvaluate " .
-                    "understanding\\nCreate new insights\"\n" .
-
-                    "              }\n" .
-                    "            }\n" .
-                    "          }\n" .
-                    "        }\n" .
-                    "      ]\n" .
-                    "    }\n" .
-                    "  ]\n" .
-                    "}\n\n" .
-                    "CRITICAL REQUIREMENTS:\n" .
-                    "- Return ONLY the JSON object. No additional text before or after.\n" .
-                    "- NEVER include JSON as a string value in any field (e.g., summary must NOT contain nested JSON)\n" .
-                    "- Each theme.summary must be 2-3 plain sentences (NO JSON inside)\n" .
-                    "- Each week.title must include date range AND descriptive topic: 'date: Topic Name'\n" .
-                    "- Week-level learningactivity_metadata.name should be welcoming (e.g., 'Welcome to this " .
-                    "week', 'Week Overview')\n" .
-
-                    "- Week-level learningactivity_metadata.instructions should provide week introduction and " .
-                    "context (5-8 sentences)\n" .
-
-                    "- Week-level learningactivity_metadata.activityicon should use 'fa-graduation-cap' or " .
-                    "similar welcoming icon\n" .
-
-                    "- Each sessions.description must be 2-3 plain sentences describing the session phase\n" .
-                    "- Session-level learningactivity_metadata.name must be a descriptive activity name (e.g., " .
-                    "'Pre-session Reading', 'Live Discussion')\n" .
-
-                    "- learningactivity_metadata.activityicon MUST be one of: '', 'fa-book', 'fa-book-open', " .
-                    "'fa-graduation-cap', 'fa-chalkboard', 'fa-chalkboard-user', 'fa-flask', 'fa-microscope', " .
-                    "'fa-laptop-code', 'fa-pen-to-square', 'fa-comments', 'fa-users', 'fa-lightbulb', " .
-                    "'fa-puzzle-piece', 'fa-clipboard-check', 'fa-file-pen', 'fa-robot'\n" .
-
-                    "- Session-level learningactivity_metadata.instructions must be 5-8 detailed sentences for " .
-                    "activity guidance\n" .
-
-                    "- learningactivity_metadata.learningmode MUST be one of: 'Synchronous', 'Asynchronous', " .
-                    "'Not specified'\n" .
-
-                    "- learningactivity_metadata.learningtypes MUST be comma-separated list from ONLY these six " .
-                    "types: 'Acquisition', 'Collaboration', 'Discussion', 'Investigation', 'Practice', " .
-                    "'Production'\n" .
-
-                    "- CRITICAL: 'Reflection' is NOT a valid learning type - use 'Production' or 'Practice' " .
-                    "instead for reflective activities\n" .
-
-                    "- learningactivity_metadata.duration MUST be a number (minutes as string)\n" .
-                    "- learningactivity_metadata.groupactivity MUST be boolean (true/false)\n" .
-                    "- All field values must be strings or arrays of objects, NEVER strings containing JSON\n" .
-                    "- Themes array MUST contain all themes\n" .
-                    "- Each theme MUST have a weeks array with complete week structures\n\n";
-            } else {
-                // Weekly structure with sessions.
-                $formatinstruction = "*** REQUIRED JSON RETURN FORMAT ***\n" .
-                    "Your response MUST be ONLY a valid JSON object with this exact structure:\n" .
-                    "{\n" .
-                    "  \"sections\": [\n" .
-                    "    {\n" .
-                    "      \"title\": \"Week 1 (Oct 18 - 24): Introduction to Cloud Computing\",\n" .
-                    "      \"summary\": \"Brief overview of the week's learning outcomes\",\n" .
-                    "      \"learningactivity_metadata\": {\n" .
-                    "        \"name\": \"Welcome to this week\",\n" .
-                    "        \"activityicon\": \"fa-graduation-cap\",\n" .
-                    "        \"instructions\": \"Week-level introduction providing context and guidance (5-8 sentences)\"\n" .
-                    "      },\n" .
-                    "      \"sessions\": {\n" .
-                    "        \"presession\": {\n" .
-                    "          \"description\": \"2-3 sentences describing this session phase for students\",\n" .
-                    "          \"learningactivity_metadata\": {\n" .
-                    "            \"name\": \"Pre-session Reading\",\n" .
-                    "            \"activityicon\": \"fa-book-open\",\n" .
-                    "            \"instructions\": \"Detailed activity instructions (5-8 sentences)\",\n" .
-                    "            \"duration\": \"30\",\n" .
-                    "            \"learningmode\": \"Asynchronous\",\n" .
-                    "            \"groupactivity\": false,\n" .
-                    "            \"learningtypes\": \"Acquisition,Investigation\",\n" .
-                    "            \"learningoutcomes_weekly\": \"Identify key concepts\\nAnalyze reading " .
-                    "material\\nSynthesize information\"\n" .
-
-                    "          }\n" .
-                    "        },\n" .
-                    "        \"session\": {\n" .
-                    "          \"description\": \"2-3 sentences describing this session phase for students\",\n" .
-                    "          \"learningactivity_metadata\": {\n" .
-                    "            \"name\": \"Live Session Activity\",\n" .
-                    "            \"activityicon\": \"fa-chalkboard-user\",\n" .
-                    "            \"instructions\": \"Detailed activity instructions (5-8 sentences)\",\n" .
-                    "            \"duration\": \"60\",\n" .
-                    "            \"learningmode\": \"Synchronous\",\n" .
-                    "            \"groupactivity\": false,\n" .
-                    "            \"learningtypes\": \"Discussion,Practice\",\n" .
-                    "            \"learningoutcomes_weekly\": \"Apply concepts through discussion\\nDemonstrate " .
-                    "understanding\\nCollaborate with peers\"\n" .
-
-                    "          }\n" .
-                    "        },\n" .
-                    "        \"postsession\": {\n" .
-                    "          \"description\": \"2-3 sentences describing this session phase for students\",\n" .
-                    "          \"learningactivity_metadata\": {\n" .
-                    "            \"name\": \"Post-session Reflection\",\n" .
-                    "            \"activityicon\": \"fa-pen-to-square\",\n" .
-                    "            \"instructions\": \"Detailed activity instructions (5-8 sentences)\",\n" .
-                    "            \"duration\": \"45\",\n" .
-                    "            \"learningmode\": \"Asynchronous\",\n" .
-                    "            \"groupactivity\": false,\n" .
-                    "            \"learningtypes\": \"Production,Practice\",\n" .
-                    "            \"learningoutcomes_weekly\": \"Reflect on learning\\nEvaluate " .
-                    "understanding\\nCreate new insights\"\n" .
-
-                    "          }\n" .
-                    "        }\n" .
-                    "      }\n" .
-                    "    }\n" .
-                    "  ]\n" .
-                    "}\n\n" .
-                    "CRITICAL REQUIREMENTS:\n" .
-                    "- Return ONLY the JSON object. No additional text before or after.\n" .
-                    "- NEVER include JSON as a string value in any field\n" .
-                    "- Each section.summary must be 2-3 plain sentences (NO JSON inside)\n" .
-                    "- Each section.title must include date range AND descriptive topic: 'date: Topic Name'\n" .
-                    "- Section-level learningactivity_metadata.name should be welcoming (e.g., 'Welcome to this " .
-                    "week', 'Week Overview')\n" .
-
-                    "- Section-level learningactivity_metadata.instructions should provide week introduction and " .
-                    "context (5-8 sentences)\n" .
-
-                    "- Section-level learningactivity_metadata.activityicon should use 'fa-graduation-cap' or " .
-                    "similar welcoming icon\n" .
-
-                    "- Each sessions.description must be 2-3 plain sentences describing the session phase\n" .
-                    "- Session-level learningactivity_metadata.name must be a descriptive activity name (e.g., " .
-                    "'Pre-session Reading', 'Live Discussion')\n" .
-
-                    "- learningactivity_metadata.activityicon MUST be one of: '', 'fa-book', 'fa-book-open', " .
-                    "'fa-graduation-cap', 'fa-chalkboard', 'fa-chalkboard-user', 'fa-flask', 'fa-microscope', " .
-                    "'fa-laptop-code', 'fa-pen-to-square', 'fa-comments', 'fa-users', 'fa-lightbulb', " .
-                    "'fa-puzzle-piece', 'fa-clipboard-check', 'fa-file-pen', 'fa-robot'\n" .
-
-                    "- Session-level learningactivity_metadata.instructions must be 5-8 detailed sentences for " .
-                    "activity guidance\n" .
-
-                    "- learningactivity_metadata.learningmode MUST be one of: 'Synchronous', 'Asynchronous', " .
-                    "'Not specified'\n" .
-
-                    "- learningactivity_metadata.learningtypes MUST be comma-separated list from ONLY these six " .
-                    "types: 'Acquisition', 'Collaboration', 'Discussion', 'Investigation', 'Practice', " .
-                    "'Production'\n" .
-
-                    "- CRITICAL: 'Reflection' is NOT a valid learning type - use 'Production' or 'Practice' " .
-                    "instead for reflective activities\n" .
-
-                    "- learningactivity_metadata.duration MUST be a number (minutes as string)\n" .
-                    "- learningactivity_metadata.groupactivity MUST be boolean (true/false)\n" .
-                    "- learningactivity_metadata.learningoutcomes_weekly MUST be 2-3 learning objectives " .
-                    "separated by newlines (\\n)\n" .
-
-                    "- All field values must be strings or arrays of objects, NEVER strings containing JSON\n" .
-                    "- Sections array MUST contain all sections\n" .
-                    "- Each section MUST have a sessions object with presession, session, and postsession\n\n";
-            }
-
-            // Activities are not requested: only sections, summaries and session metadata.
-            $formatinstruction .= "Do NOT include activities - only sections with titles, summaries, and outlines.\n";
-
-            // Add week date guidance if courseid provided.
-            $weekdateguidance = '';
-            if (!empty($courseid)) {
-                $exampledate1 = self::get_week_date_range(1, $courseid);
-                $weekdateguidance = "\nInclude week dates in titles: \"{$exampledate1}\" instead of just \"Week 1\".\n";
-            }
-
-            $formatinstruction .= $weekdateguidance;
-
-            if (empty($roleinstruction) || empty($formatinstruction)) {
-                return [
-                    'activities' => [],
-                    'template' => get_string('aierror', 'aiplacement_modgen', get_string('aierror_prompt', 'aiplacement_modgen')),
-                    'error' => true,
-                ];
-            }
-
-            // Build final prompt using array pattern for better performance.
-            $promptparts = [
-                $roleinstruction,
-                "User request: " . trim($prompt) . "\n\n",
-                $formatinstruction,
-            ];
-
-            // Add completeness enforcement at END (has most weight).
-            if ($structure === 'theme') {
-                if (!empty($requestedthemecount)) {
-                    $promptparts[] = "\n*** CRITICAL THEME COUNT REQUIREMENT ***\n";
-                    $promptparts[] = "YOU MUST GENERATE EXACTLY {$requestedthemecount} THEMES - NO MORE, NO LESS.\n";
-                    $promptparts[] = "This is MANDATORY and NON-NEGOTIABLE.\n";
-                    $promptparts[] = "Count your themes before returning: if you don't have {$requestedthemecount} " .
-                        "themes, you have FAILED.\n";
-                    $promptparts[] = "REQUIRED THEME COUNT: {$requestedthemecount}\n";
-                    $promptparts[] = "Do NOT stop early. Do NOT truncate. Do NOT generate fewer than " .
-                        "{$requestedthemecount} themes.\n";
-                    $promptparts[] = "Return ONLY valid JSON with {$requestedthemecount} themes in the themes array.\n";
-                } else {
-                    $promptparts[] = "\n*** COMPLETENESS REQUIREMENT ***\n";
-                    $promptparts[] = "Generate all themes needed to cover ALL topics and content.\n";
-                    $promptparts[] = "Do NOT stop early or truncate output.\n";
-                    $promptparts[] = "Return ONLY valid JSON.\n";
-                }
-            } else {
-                $promptparts[] = "\n*** COMPLETENESS REQUIREMENT ***\n";
-                $promptparts[] = "Include EVERY topic from content. Do NOT truncate or stop early.\n";
-                $promptparts[] = "Generate complete response with all content.\n";
-                $promptparts[] = "Return ONLY valid JSON.\n";
-            }
-
-            $finalprompt = implode('', $promptparts);
+            // The connected types name the same two structures.
+            $structure = in_array($structure, ['theme', 'connected_theme'], true) ? 'theme' : 'weekly';
+            $counts = $counts ?? requested_counts::from_prompt((string) $prompt);
+            $finalprompt = self::build_prompt((string) $prompt, $structure, $counts, $courseid);
 
             // Instantiate the generate_text action with required parameters.
             $action = new \core_ai\aiactions\generate_text(
@@ -1018,7 +904,7 @@ class ai_service {
                     $jsondecoded = self::blank_theme_summaries($jsondecoded);
                 }
 
-                return $jsondecoded;
+                return self::with_count_warning($jsondecoded, $structure, $counts);
             }
 
             // Debug: JSON decode failed or invalid structure
@@ -1030,7 +916,7 @@ class ai_service {
                 $validation = self::validate_module_structure($jsondecoded, $structure);
                 if ($validation['valid']) {
                     $jsondecoded = self::blank_theme_summaries($jsondecoded);
-                    return $jsondecoded;
+                    return self::with_count_warning($jsondecoded, $structure, $counts);
                 }
             }
 

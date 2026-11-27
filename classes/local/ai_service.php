@@ -84,7 +84,7 @@ class ai_service {
         }
 
         // Check each theme/section for malformed structure.
-        foreach ($items as $idx => $item) {
+        foreach ($items as $item) {
             if (!is_array($item)) {
                 return ['valid' => false, 'error' => get_string('aivalidation_itemnotarray', 'aiplacement_modgen')];
             }
@@ -99,7 +99,7 @@ class ai_service {
                 }
 
                 // Check each week.
-                foreach ($item['weeks'] as $widx => $week) {
+                foreach ($item['weeks'] as $week) {
                     if (!is_array($week)) {
                         return ['valid' => false, 'error' => get_string('aivalidation_weeknotarray', 'aiplacement_modgen')];
                     }
@@ -141,7 +141,7 @@ class ai_service {
             if ($istoplevel && !empty($out)) {
                 // Pattern 1: Single entry that contains the actual structure.
                 if (count($out) === 1) {
-                    foreach ($out as $key => $item) {
+                    foreach ($out as $item) {
                         // If we have a structure wrapped (e.g., {theme: {themes: [...]}}), unwrap it.
                         if (is_array($item) && (isset($item['themes']) || isset($item['sections']))) {
                             return $item;
@@ -293,7 +293,7 @@ class ai_service {
             return $data;
         }
 
-        foreach ($data as $key => &$value) {
+        foreach ($data as &$value) {
             if (is_string($value)) {
                 // Check if string looks like it might be JSON.
                 $trimmed = trim($value);
@@ -944,11 +944,6 @@ class ai_service {
                 ];
             }
 
-            // Log token usage and potential truncation.
-            $prompttokens = strlen($finalprompt) / 4; // Rough estimate: 1 token ≈ 4 chars.
-            $responsetokens = strlen($text) / 4;
-            $totaltokens = $prompttokens + $responsetokens;
-
             $jsondecoded = null;
             if (is_string($text)) {
                 // First attempt: direct JSON decode.
@@ -958,10 +953,6 @@ class ai_service {
                 if (is_array($jsondecoded)) {
                     // Successfully decoded - skip to deep unescape step.
                     $jsondecoded = self::deep_unescape_stringified_json($jsondecoded);
-                } else {
-                    // If decode failed, try alternative parsing methods.
-                    $jsonerror = json_last_error_msg();
-                    // Don't report every JSON error, just continue to next attempt.
                 }
 
                 // Second attempt: extract a JSON object/array from the text if provider added commentary.
@@ -986,19 +977,6 @@ class ai_service {
                 // Fourth attempt: After successful decode, deeply unescape any stringified JSON within the structure.
                 if (is_array($jsondecoded)) {
                     $jsondecoded = self::deep_unescape_stringified_json($jsondecoded);
-                }
-            }
-
-            // Log double-encoding detection.
-            $isdoubleencoded = false;
-            if (is_array($jsondecoded) && count($jsondecoded) === 1) {
-                $firstval = reset($jsondecoded);
-                if (
-                    is_string($firstval) && (
-                    strpos($firstval, '{"themes"') !== false || strpos($firstval, '{"sections"') !== false
-                    )
-                ) {
-                    $isdoubleencoded = true;
                 }
             }
 

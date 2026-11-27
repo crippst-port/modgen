@@ -53,8 +53,6 @@ class session_creator {
         $sessiondata = null,
         $createsummaryactivities = true
     ) {
-        global $DB;
-
         // The format is checked by theme_builder::create_section_with_parent(), which writes each session:
         // a child section in Flexible sections, a core subsection in Custom sections and Weekly sections.
 

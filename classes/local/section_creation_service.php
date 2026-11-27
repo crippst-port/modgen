@@ -224,10 +224,9 @@ class section_creation_service {
         array &$activitywarnings,
         bool $createsummaryactivities = true
     ): array {
-        global $DB;
         $results = [];
 
-        foreach ($themes as $themeindex => $theme) {
+        foreach ($themes as $theme) {
             if (!is_array($theme)) {
                 continue;
             }
@@ -255,7 +254,6 @@ class section_creation_service {
                     false  // Defer cache rebuild until after all themes created.
                 );
 
-                $themesectionnum = $themesection->section;
                 // Hold the theme by id. Section creation does not itself renumber, but the
                 // tidy-up at the end of this method does, and so does anything else touching
                 // the course structure concurrently, so this number is only good until the
@@ -295,7 +293,7 @@ class section_creation_service {
                             $activitywarnings[] = get_string('warning_themedisappeared', 'aiplacement_modgen', $themetitle);
                             break;
                         }
-                        $weeksectionnum = \aiplacement_modgen\local\theme_builder::create_week_section(
+                        \aiplacement_modgen\local\theme_builder::create_week_section(
                             $course->id,
                             $courseformat,
                             $currentthemenum,
@@ -381,7 +379,7 @@ class section_creation_service {
                     && is_array($sectiondata['learningactivity_metadata']);
                 $weekmetadata = $haslearningactivitymetadata ? $sectiondata['learningactivity_metadata'] : [];
 
-                $weeksectionnum = \aiplacement_modgen\local\theme_builder::create_week_section(
+                \aiplacement_modgen\local\theme_builder::create_week_section(
                     $course->id,
                     $courseformat,
                     0,

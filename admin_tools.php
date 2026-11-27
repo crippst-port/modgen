@@ -254,7 +254,7 @@ echo $OUTPUT->footer();
  * @param int $courseid Optional course ID to pre-populate the form
  */
 function display_dashboard($courseid = 0) {
-    global $OUTPUT, $DB;
+    global $OUTPUT;
 
     echo html_writer::tag('p', get_string('admintoolsdesc', 'aiplacement_modgen'), ['class' => 'alert alert-info']);
 
@@ -1462,7 +1462,7 @@ function flatten_hierarchy_to_toplevel($courseid) {
                   AND name = 'parent'
                   AND " . $DB->sql_compare_text('value') . " <> '0'";
 
-        $count = $DB->execute($sql, [$courseid]);
+        $DB->execute($sql, [$courseid]);
 
         $transaction->allow_commit();
 

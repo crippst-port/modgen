@@ -159,7 +159,7 @@ function aiplacement_modgen_output_fragment_course_toolbar(array $args): string 
     $contextid = clean_param($args['contextid'] ?? 0, PARAM_INT);
 
     // Verify course exists and get context.
-    $course = get_course($courseid);
+    get_course($courseid);
     $context = aiplacement_modgen_fragment_context($courseid, $contextid);
 
     // This is a Fragment API callback, reachable directly over AJAX by any logged-in user -

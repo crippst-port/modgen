@@ -283,8 +283,6 @@ class csv_parser {
     private static function parse_simple_theme_structure(array $lines): array {
         $themes = [];
         $currenttheme = null;
-        $currentweek = null;
-        $moduletitle = '';
         $lastitemtype = ''; // Track what was just added (theme/week).
 
         foreach ($lines as $row) {
@@ -293,7 +291,6 @@ class csv_parser {
 
             // Process based on label.
             if (stripos($label, 'Title') === 0) {
-                $moduletitle = $value;
                 $lastitemtype = 'title';
             } else if (stripos($label, 'Description') === 0) {
                 // Add description to the most recently added item.
@@ -315,7 +312,6 @@ class csv_parser {
                     'summary' => '',
                     'weeks' => [],
                 ];
-                $currentweek = null;
                 $lastitemtype = 'theme';
             } else if (stripos($label, 'Week') === 0) {
                 if ($currenttheme === null) {
@@ -328,8 +324,6 @@ class csv_parser {
                 // Add week to current theme.
                 $week = ['title' => $value] + self::blank_week(false);
                 $currenttheme['weeks'][] = $week;
-                // Mark that we just added a week (for description tracking).
-                $currentweek = true; // Just a flag, not a reference.
                 $lastitemtype = 'week';
             }
         }
@@ -354,7 +348,6 @@ class csv_parser {
     private static function parse_simple_weekly_structure(array $lines): array {
         $sections = [];
         $currentsection = null;
-        $moduletitle = '';
         $lastitemtype = ''; // Track what was just added.
 
         foreach ($lines as $row) {
@@ -363,7 +356,6 @@ class csv_parser {
 
             // Process based on label.
             if (stripos($label, 'Title') === 0) {
-                $moduletitle = $value;
                 $lastitemtype = 'title';
             } else if (stripos($label, 'Description') === 0) {
                 // Add description to the most recently added section/week.

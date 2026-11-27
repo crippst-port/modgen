@@ -58,7 +58,7 @@ class learningactivity {
         global $CFG;
 
         require_once($CFG->dirroot . '/course/modlib.php');
-        // learningactivity_add_instance() uses EDITOR_UNLIMITED_FILES without loading formslib, which a web
+        // The module's add_instance uses EDITOR_UNLIMITED_FILES without loading formslib, which a web
         // request has always loaded but a cron run need not have: it then fails with an Error.
         require_once($CFG->libdir . '/formslib.php');
 

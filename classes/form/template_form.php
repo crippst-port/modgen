@@ -86,7 +86,6 @@ class aiplacement_modgen_template_form extends moodleform {
      * Prepare the draft file area for the template file after form data is set.
      */
     public function definition_after_data() {
-        global $USER;
         parent::definition_after_data();
 
         // Prepare draft area for template file.

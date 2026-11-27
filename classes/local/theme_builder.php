@@ -287,7 +287,7 @@ class theme_builder {
                         if ($currentthemenum === null) {
                             throw new \moodle_exception('themecreationfailed', 'aiplacement_modgen');
                         }
-                        $weeksectionnum = self::create_week_section(
+                        self::create_week_section(
                             $courseid,
                             $courseformat,
                             $currentthemenum,
@@ -422,7 +422,7 @@ class theme_builder {
                     // the course, so the number captured before the loop may now be someone
                     // else's. A deleted parent falls back to top level.
                     $parentnum = self::current_section_number($courseid, $parentsectionid) ?? 0;
-                    $weeksectionnum = self::create_week_section(
+                    self::create_week_section(
                         $courseid,
                         $courseformat,
                         $parentnum,
@@ -831,8 +831,6 @@ class theme_builder {
         $rebuildcache = true,
         $parent = 0
     ) {
-        global $DB;
-
         // Fails first, before anything is written, for a course that does not exist.
         \context_course::instance($courseid);
 

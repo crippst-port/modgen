@@ -725,6 +725,19 @@ class behat_aiplacement_modgen extends behat_base {
     }
 
     /**
+     * Click the darkened area beside the open modal, as someone clicking away from it would.
+     *
+     * Core closes a modal when its container is clicked outside the dialog, so the click goes on the
+     * container itself: a real click on it would land in the middle, on the dialog.
+     *
+     * @When /^I click outside the modgen modal$/
+     */
+    public function i_click_outside_the_modgen_modal(): void {
+        $this->getSession()->executeScript('document.querySelector(".modal.show[data-region=modal-container]").click();');
+        $this->wait_for_pending_js();
+    }
+
+    /**
      * Start recording what the section change loader does on this page.
      *
      * Notes whether the loader ever became visible and every heading it showed while visible, so

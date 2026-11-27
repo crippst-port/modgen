@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'aiplacement_modgen';
-$plugin->release = '1.1.2';
-$plugin->version = 2026112700;
+$plugin->release = '1.1.3';
+$plugin->version = 2026112701;
 $plugin->requires = 2024100700; // Moodle 4.5: needs the core AI subsystem and the aiplacement plugin type.
 $plugin->maturity = MATURITY_STABLE;
 

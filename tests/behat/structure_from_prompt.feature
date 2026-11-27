@@ -57,6 +57,18 @@ Feature: Structure from prompt form
     Then I should see "AI statement Acceptance Required"
     And there should be "0" structure jobs in "C1"
 
+  Scenario: A click beside the modal does not close it, even on a screen without a form
+    # With no provider the AI step ends on an error screen, which has no form: core would close the
+    # modal on an outside click, and the page reload that follows would lose whatever was on it.
+    When I set the field "Additional context or requests for the Assistant" to "A module on rivers"
+    And I click on "Preview Structure" "button" in the ".modal-footer" "css_element"
+    And I click on "I agree to the terms of AI use in this system" "checkbox"
+    And I click on "Accept" "button" in the ".modal-body" "css_element"
+    And I should see "AI error" in the ".modal-body" "css_element"
+    When I click outside the modgen modal
+    Then I should see "AI error" in the ".modal-body" "css_element"
+    And "Try Again" "button" should be visible
+
   Scenario: A prompt entered before accepting the policy is sent once it is accepted, and with no provider nothing is built
     When I set the field "Additional context or requests for the Assistant" to "A twelve week module on rivers"
     And I click on "Preview Structure" "button" in the ".modal-footer" "css_element"

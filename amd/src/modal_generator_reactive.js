@@ -452,6 +452,12 @@ class ModalGeneratorComponent extends BaseComponent {
             .then((modal) => {
                 this.modal = modal;
 
+                // A click beside the modal must never close it. Core keeps a modal open on an outside click
+                // only while it holds a form, and while the AI is generating it holds a spinner: the close
+                // below reloads the page, and the generation the user is waiting for would be thrown away.
+                // The close button, Cancel and Escape still close it on purpose.
+                this.modal.getRoot().on(ModalEvents.outsideClick, (e) => e.preventDefault());
+
                 // Listen for modal hide/close events and update reactive state
                 this.modal.getRoot().on(ModalEvents.hidden, () => {
                     this.reactive.dispatch('closeModal');

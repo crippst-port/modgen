@@ -1,5 +1,14 @@
 === Module Assistant (aiplacement_modgen) Upgrade Notes ===
 
+## Upgrading to Version 1.1.3 (2026-11-27)
+
+### Fixed
+
+- A click outside the Quick Add / generation modal no longer closes it. Core closes a modal on an
+  outside click whenever it holds no form, which is the case while the AI is generating and on the
+  error screens; closing it reloaded the page, losing the generation the user was waiting for (it
+  still counted against their hourly limit). The close button, Cancel and Escape still close it.
+
 ## Upgrading to Version 1.1.2 (2026-11-27)
 
 ### Fixed

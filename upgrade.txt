@@ -1,5 +1,27 @@
 === Module Assistant (aiplacement_modgen) Upgrade Notes ===
 
+## Upgrading to Version 1.1.4 (2026-11-27)
+
+### Fixed
+
+- Generating from a prompt asked for "12 weeks" often came back with 3 or 4: the weekly prompt never
+  told the AI how many weeks were wanted. The number of weeks, themes and weeks per theme is now read
+  from the request (in digits or words: "12 weeks", "a 10-week module", "three themes with 2 weeks in
+  each") or from an uploaded CSV, stated in the prompt, and checked in the reply. A reply with a
+  different number is still previewed, with a warning above it; the warning is not part of what is built.
+- The prompt contradicted itself: it required activities in one place and forbade them in another,
+  and referred to a curriculum file, template metadata and a base structure that were not there. It is
+  now one set of instructions, with the JSON format generated from the same rules the build checks.
+- A weekly CSV told the AI to create "0 themes with 0 weeks"; it now gives its number of weeks.
+- Week dates that run into the next month read "Oct 29 - Nov 4", not "Oct 29 - 4".
+
+### Changed
+
+- ai_service::generate_module() takes an optional fourth argument, a requested_counts; without one,
+  the counts are read from the prompt. Its result can carry a 'count_warning' string.
+- The moduletypeinstruction_connected_weekly and moduletypeinstruction_connected_theme strings are
+  removed: prompt.php sends the user's request alone, and ai_service builds the instructions.
+
 ## Upgrading to Version 1.1.3 (2026-11-27)
 
 ### Fixed

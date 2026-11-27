@@ -330,7 +330,7 @@ class theme_builder {
             } catch (\Throwable $e) {
                 // Delegated transactions do NOT roll back by themselves: left open, later writes
                 // (e.g. the task marking the job failed) would be swallowed by the eventual rollback.
-                self::rollback_build($transaction, $e, $wasintransaction);
+                self::rollback_build($transaction, $e, $wasintransaction, (int) $courseid);
                 // Log technical details for administrators only.
                 debugging('Theme creation failed: ' . $e->getMessage() . "\n" . $e->getTraceAsString(), DEBUG_DEVELOPER);
                 // Kept as it is when a retry could succeed, so the task can tell.
@@ -463,7 +463,7 @@ class theme_builder {
             } catch (\Throwable $e) {
                 // Delegated transactions do NOT roll back by themselves: left open, later writes
                 // (e.g. the task marking the job failed) would be swallowed by the eventual rollback.
-                self::rollback_build($transaction, $e, $wasintransaction);
+                self::rollback_build($transaction, $e, $wasintransaction, (int) $courseid);
                 // Log technical details for administrators only.
                 debugging('Week creation failed: ' . $e->getMessage() . "\n" . $e->getTraceAsString(), DEBUG_DEVELOPER);
                 // Kept as it is when a retry could succeed, so the task can tell.
@@ -694,15 +694,61 @@ class theme_builder {
      * open is the build's and is rolled back here. Inside a caller's transaction that is the
      * caller's to end.
      *
+     * The course's cached structure is then discarded: see discard_course_cache().
+     *
      * @param \moodle_transaction $transaction The build's transaction
      * @param \Throwable $cause The failure
      * @param bool $wasintransaction Whether a transaction was already open when the build started its own
+     * @param int $courseid The course being built
      */
-    public static function rollback_build(\moodle_transaction $transaction, \Throwable $cause, bool $wasintransaction): void {
+    public static function rollback_build(
+        \moodle_transaction $transaction,
+        \Throwable $cause,
+        bool $wasintransaction,
+        int $courseid
+    ): void {
         global $DB;
         self::rollback_quietly($transaction, $cause);
         if (!$wasintransaction && $DB->is_transaction_started()) {
             $DB->force_transaction_rollback();
+        }
+        self::discard_course_cache($courseid);
+    }
+
+    /**
+     * Throw away the course's cached structure, which may describe sections that were rolled back.
+     *
+     * The course modinfo cache is versioned by course.cacherev and serves any entry at or above the
+     * version asked for. A build rebuilds it many times inside its transaction (flexsections after
+     * every section), each time bumping cacherev, so it ends up minutes "ahead" of the clock. The
+     * rollback puts cacherev back but cannot touch the cache, so for those minutes every reader -
+     * including the task's own retry - is handed sections that do not exist, and the next build
+     * fails on them and rolls back, poisoning it again. Also run before each build, so a course
+     * poisoned some other way (a core rollback, a crashed process) heals.
+     *
+     * Never throws: it runs on failure paths and must not mask the original error.
+     *
+     * @param int $courseid Course ID
+     */
+    public static function discard_course_cache(int $courseid): void {
+        global $DB;
+        try {
+            // Outside a transaction only: inside one the cacherev bump would be undone again on rollback.
+            // Resets this process's own minimum cacherev for the course too, which the build pushed up.
+            if (!$DB->is_transaction_started()) {
+                rebuild_course_cache($courseid, true);
+            }
+            $cache = \cache::make('core', 'coursemodinfo');
+            // The definition requires a lock for writes, as core takes when it builds the entry.
+            $cache->acquire_lock($courseid);
+            try {
+                $cache->delete($courseid);
+            } finally {
+                $cache->release_lock($courseid);
+            }
+            \course_modinfo::clear_instance_cache($courseid);
+        } catch (\Throwable $e) {
+            debugging('Could not discard the course cache: ' . $e->getMessage(), DEBUG_DEVELOPER);
         }
     }
 
@@ -1024,7 +1070,8 @@ class theme_builder {
     /**
      * Get a course ready for a build: check its format can take the build, then name section 0.
      *
-     * The plugin never changes a course's format; see course_formats.
+     * The plugin never changes a course's format; see course_formats. Also discards the course's
+     * cached structure, see discard_course_cache().
      *
      * @param int $courseid Course ID
      * @param bool $withthemes Whether the build adds themes, which only Flexible sections can hold
@@ -1042,6 +1089,8 @@ class theme_builder {
             require_capability('moodle/course:manageactivities', $context);
             require_capability('mod/subsection:addinstance', $context);
         }
+        // Build from what is in the database, not from a cached structure an earlier rolled-back build left.
+        self::discard_course_cache((int) $courseid);
         self::initialize_core_sections($courseid);
     }
 
@@ -1193,20 +1242,14 @@ class theme_builder {
             $summaryformat = FORMAT_HTML;
         }
 
-        // Check if we're already in a transaction. If so, don't start a nested one.
+        // Start transaction for atomic operation.
         $wasintransaction = $DB->is_transaction_started();
-        $transaction = null;
-        if (!$wasintransaction) {
-            $transaction = $DB->start_delegated_transaction();
-        }
+        $transaction = $DB->start_delegated_transaction();
 
         try {
             if ($courseformat->get_format() !== course_formats::FLEXSECTIONS) {
                 $section = self::create_core_section($courseid, (int) $parentsectionnum, $name, $summary, $summaryformat);
-                // Only commit if we started the transaction.
-                if (!$wasintransaction && $transaction !== null) {
-                    $transaction->allow_commit();
-                }
+                $transaction->allow_commit();
                 return $section;
             }
 
@@ -1233,19 +1276,15 @@ class theme_builder {
             $formatoptions = ['id' => $section->id, 'parent' => $parentsectionnum] + $options;
             $courseformat->update_section_format_options($formatoptions);
 
-            // Only commit if we started the transaction.
-            if (!$wasintransaction && $transaction !== null) {
-                $transaction->allow_commit();
-            }
+            // Commit transaction - all operations successful.
+            $transaction->allow_commit();
 
             // Note: flexsections already rebuilds cache in create_new_section()->move_section().
             // $rebuildcache parameter kept for interface consistency but not used.
 
             return $section;
         } catch (\Throwable $e) {
-            if ($transaction !== null) {
-                self::rollback_build($transaction, $e, $wasintransaction);
-            }
+            self::rollback_build($transaction, $e, $wasintransaction, (int) $courseid);
             // Log technical details for administrators only.
             debugging('Section creation failed: ' . $e->getMessage() . "\n" . $e->getTraceAsString(), DEBUG_DEVELOPER);
 

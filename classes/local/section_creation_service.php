@@ -132,7 +132,7 @@ class section_creation_service {
                 \aiplacement_modgen\local\theme_builder::renumber_into_hierarchy_order($courseid, true);
             } catch (\Throwable $e) {
                 // Roll back explicitly: delegated transactions do not do it on their own.
-                \aiplacement_modgen\local\theme_builder::rollback_build($transaction, $e, $wasintransaction);
+                \aiplacement_modgen\local\theme_builder::rollback_build($transaction, $e, $wasintransaction, (int) $courseid);
                 // Kept as it is when a retry could succeed, so the task can tell.
                 if (\aiplacement_modgen\local\theme_builder::is_transient_failure($e)) {
                     throw $e;
@@ -200,7 +200,9 @@ class section_creation_service {
      * @throws \Throwable The same exception when it is not recoverable.
      */
     private static function rethrow_unless_recoverable(\Throwable $e): void {
-        if ($e instanceof \dml_exception || $e instanceof structure_write_failed_exception) {
+        // An Error is a bug in code, which may have left a transaction open inside this one (core's
+        // add_moduleinfo() does): report it rather than fail later at the commit.
+        if ($e instanceof \dml_exception || $e instanceof structure_write_failed_exception || $e instanceof \Error) {
             throw $e;
         }
     }

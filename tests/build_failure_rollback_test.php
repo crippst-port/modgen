@@ -121,6 +121,125 @@ final class build_failure_rollback_test extends \advanced_testcase {
     }
 
     /**
+     * Discarding the course cache drops a structure cached inside a transaction that was rolled back.
+     *
+     * A build rebuilds the course cache inside its transaction, under cacherevs the rollback then
+     * takes back; the versioned cache keeps serving that newer copy, and the next build fails on its
+     * phantom sections ("Invalid transaction commit attempt" once a summary activity swallowed the
+     * error) and poisons it again.
+     */
+    public function test_discarding_the_course_cache_drops_rolled_back_sections(): void {
+        global $DB;
+        $course = $this->flexsections_course();
+        get_fast_modinfo($course->id);
+
+        // A build's worth of cache rebuilds, then the structure read and cached, then the rollback.
+        $transaction = $DB->start_delegated_transaction();
+        course_create_section($course->id);
+        for ($i = 0; $i < 20; $i++) {
+            rebuild_course_cache($course->id, true);
+        }
+        get_fast_modinfo($course->id);
+        theme_builder::rollback_quietly($transaction, new \Exception('Rolled back'));
+        $this->assertFalse($DB->is_transaction_started());
+
+        $dbsections = $DB->count_records('course_sections', ['course' => $course->id]);
+        $this->assertCount($dbsections + 1, get_fast_modinfo($course->id)->get_section_info_all(), 'The cache is stale.');
+
+        theme_builder::discard_course_cache($course->id);
+        $this->assertCount($dbsections, get_fast_modinfo($course->id)->get_section_info_all());
+    }
+
+    /**
+     * After a rolled-back build, the same build straight away, as the task's retry would be, succeeds.
+     */
+    public function test_a_failed_build_leaves_no_stale_course_cache(): void {
+        global $DB;
+        if (!\core_component::get_component_directory('mod_learningactivity')) {
+            // Its summary activities are what read, and so cache, the structure part way through a build.
+            $this->markTestSkipped('mod_learningactivity is not installed.');
+        }
+        $course = $this->flexsections_course();
+        $week = fn(int $n) => [
+            'title' => "Week $n",
+            'summary' => "About week $n",
+            'learningactivity_metadata' => ['name' => "Welcome to week $n", 'instructions' => "Do week $n."],
+        ];
+        $json = ['sections' => [$week(1), $week(2)]];
+        $service = new \aiplacement_modgen\local\section_creation_service();
+
+        self::$created = 0;
+        self::$failat = 5; // Week 2, after week 1, its sessions and its summary activity were written.
+        try {
+            $service->create_sections_from_json($json, $course->id, 'connected_weekly', true);
+            $this->fail('The injected failure must fail the build.');
+        } catch (structure_write_failed_exception $e) {
+            $this->assertSame('sectorcreationfailed', $e->errorcode);
+        }
+        $this->resetDebugging();
+
+        $this->assertCount(
+            $DB->count_records('course_sections', ['course' => $course->id]),
+            get_fast_modinfo($course->id)->get_section_info_all(),
+            'The cached structure matches the database.'
+        );
+
+        // And the same build straight after, as the task's retry would be, succeeds.
+        self::$failat = 0;
+        $result = $service->create_sections_from_json($json, $course->id, 'connected_weekly', true);
+        $this->assertSame([], $result['warnings']);
+        $this->assertSame(8, $DB->count_records('learningactivity', ['course' => $course->id]));
+        $this->assert_sound($course->id);
+    }
+
+    /**
+     * Observer: fail inside add_moduleinfo(), after it opened its transaction, as a broken module would.
+     *
+     * @param \core\event\course_module_created $event Event.
+     */
+    public static function module_created(\core\event\course_module_created $event): void {
+        throw new \Error('Injected module failure');
+    }
+
+    /**
+     * An Error creating a summary activity fails the build with that error.
+     *
+     * It used to be recorded as a warning for the week, leaving core's transaction open, and the build
+     * then failed at its commit with "Invalid transaction commit attempt" and nothing to say why.
+     */
+    public function test_an_error_creating_a_summary_activity_fails_the_build_with_that_error(): void {
+        global $DB;
+        if (!\core_component::get_component_directory('mod_learningactivity')) {
+            $this->markTestSkipped('mod_learningactivity is not installed.');
+        }
+        $course = $this->flexsections_course();
+        $before = \aiplacement_modgen_structure_snapshot::rows($course->id);
+        \core\event\manager::phpunit_replace_observers([[
+            'eventname' => '\core\event\course_module_created',
+            'callback' => self::class . '::module_created',
+            'internal' => true,
+        ]]);
+        $json = ['sections' => [[
+            'title' => 'Week 1',
+            'learningactivity_metadata' => ['name' => 'Welcome', 'instructions' => 'Do this.'],
+        ]]];
+
+        try {
+            (new \aiplacement_modgen\local\section_creation_service())
+                ->create_sections_from_json($json, $course->id, 'connected_weekly', true);
+            $this->fail('The injected failure must fail the build.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('jsonsectionscreationfailed', $e->errorcode);
+            $this->assertStringContainsString('Injected module failure', $e->getMessage());
+            $this->assertFalse(theme_builder::is_transient_failure($e), 'A bug in code is not retried.');
+        }
+        $this->resetDebugging();
+
+        $this->assertFalse($DB->is_transaction_started(), 'Every transaction was closed.');
+        $this->assertSame($before, \aiplacement_modgen_structure_snapshot::rows($course->id), 'Nothing was kept.');
+    }
+
+    /**
      * Inside a caller's transaction, a failed build leaves that transaction for the caller to end.
      */
     public function test_inside_a_callers_transaction_the_caller_ends_it(): void {

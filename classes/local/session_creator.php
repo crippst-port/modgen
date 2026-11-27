@@ -199,7 +199,7 @@ class session_creator {
                 \context_module::instance($result['cmid']);
                 return $result['cmid'];
             }
-        } catch (\dml_exception $e) {
+        } catch (\dml_exception | structure_write_failed_exception $e) {
             // A failed write leaves the build's transaction unable to commit: abort the build.
             throw $e;
         } catch (\Exception $e) {

@@ -1,5 +1,28 @@
 === Module Assistant (aiplacement_modgen) Upgrade Notes ===
 
+## Upgrading to Version 1.1.2 (2026-11-27)
+
+### Fixed
+
+- Building from a file or a prompt with summary activities no longer fails with "Invalid transaction
+  commit attempt" when run from cron. mod_learningactivity's add_instance uses EDITOR_UNLIMITED_FILES
+  without loading formslib, so it failed in any process that had not loaded formslib already; the
+  builder now loads it before creating the activity.
+- A PHP Error while building a section, or any failure creating a summary activity, now fails the
+  whole build with that error. Before, it was recorded as a warning while core's add_moduleinfo()
+  transaction was left open, so the build failed at its commit with no reason given.
+- A rolled-back build no longer leaves the course's cached structure listing the sections it did not
+  keep, which made the task's retry, and any build soon after, fail on sections that do not exist.
+  theme_builder::discard_course_cache() runs after every rollback and before every build.
+- create_section_with_parent() always starts its own nested transaction again, so a failed section
+  write inside a caller's transaction still stops that transaction committing (reverts 2736352).
+
+### Changed
+
+- theme_builder::rollback_build() takes the course id as a fourth argument.
+- The errorcreatinglearningactivity string is gone; a failed summary activity is reported as
+  structure_write_failed_exception.
+
 ## Upgrading to Version 1.1.1 (2026-11-13)
 
 ### Fixed

@@ -293,7 +293,6 @@ $string['existingcontentwarning'] = 'This module already has some content. A new
 
 // Error messages for exceptions.
 $string['erroroccurred'] = 'Something went wrong. Please try again.';
-$string['errorcreatinglearningactivity'] = 'The section summary activity could not be created.';
 $string['errorunexpected'] = 'Something unexpected happened. Please go back to the course and try again.';
 $string['invalidparameters'] = 'The request is missing the job or course it is about.';
 $string['sectionnotfound'] = 'Section not found in course';

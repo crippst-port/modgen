@@ -58,6 +58,9 @@ class learningactivity {
         global $CFG;
 
         require_once($CFG->dirroot . '/course/modlib.php');
+        // learningactivity_add_instance() uses EDITOR_UNLIMITED_FILES without loading formslib, which a web
+        // request has always loaded but a cron run need not have: it then fails with an Error.
+        require_once($CFG->libdir . '/formslib.php');
 
         // Security: the user must be allowed to build structure here: Quick Add needs the structure
         // capability, building from a file or prompt needs a generate one, and all of them end up here.
@@ -173,8 +176,14 @@ class learningactivity {
             // build see a database error, so it rolls back rather than carrying on.
             throw $e;
         } catch (\Exception $e) {
+            // Whatever failed, core's add_moduleinfo() had already opened its own transaction and has left it
+            // open, so an enclosing build can no longer commit ("Invalid transaction commit attempt"). Fatal,
+            // like a failed section write, so the build rolls back and reports this error instead.
             debugging('Failed to create learningactivity: ' . $e->getMessage(), DEBUG_DEVELOPER);
-            throw new \moodle_exception('errorcreatinglearningactivity', 'aiplacement_modgen', '', null, $e->getMessage());
+            throw new \aiplacement_modgen\local\structure_write_failed_exception(
+                $name !== '' ? $name : get_string('learningactivity_section', 'aiplacement_modgen'),
+                $e->getMessage()
+            );
         }
     }
 }
